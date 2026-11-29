@@ -1,6 +1,6 @@
 {
   // Must match your Worker's name in Cloudflare (shown at the top of its page).
-  "name": "build-lab",
+  "name": "buildlab",
   "main": "worker.js",
   "compatibility_date": "2025-09-01",
   "assets": {
@@ -13,7 +13,7 @@
       "binding": "DB",
       "database_name": "buildlab",
       // Paste your Database ID from Storage & Databases -> D1 -> buildlab
-      "database_id": "PASTE-DATABASE-ID-HERE"
+      "database_id": "8b951bd2-b5ff-4f77-a2f2-9c30b2fef889"
     }
   ],
   // Keep the variables you set in the Cloudflare dashboard when the app redeploys
