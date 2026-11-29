@@ -685,7 +685,46 @@ async function put(doc){doc.updated=Date.now();absorb(doc);render();
   pending.delete(doc.id)}
 async function del(doc){mapFor(doc.kind).delete(doc.id);render();
   if(S.mode==="db"){try{await S.col.doc(doc.id).delete()}catch(e){toast("Couldn't delete. Try again.")}} else saveLocal()}
+/* ---------- Discord Activity: sign in with Discord, save to Cloudflare ---------- */
+async function initDiscord(){
+  if(!new URLSearchParams(location.search).has("frame_id"))return null; // not running inside Discord
+  $("#sync").textContent="Signing in…";
+  const {DiscordSDK}=await import("/npm/@discord/embedded-app-sdk/+esm");
+  const cfg=await (await fetch("/api/config")).json();
+  const sdk=new DiscordSDK(cfg.client_id);await sdk.ready();
+  const {code}=await sdk.commands.authorize({client_id:cfg.client_id,response_type:"code",state:"",prompt:"none",scope:["identify"]});
+  const r=await fetch("/api/token",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code})});
+  if(!r.ok)throw new Error("token "+r.status);
+  const {access_token}=await r.json();
+  const auth=await sdk.commands.authenticate({access_token});
+  if(!auth)throw new Error("authenticate failed");
+  return {token:access_token,user:auth.user};
+}
+function cloudCol(token){
+  const call=async(path,opt={})=>{const r=await fetch("/api/docs"+path,{...opt,headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"}});
+    if(!r.ok){const e=new Error("http "+r.status);e.status=r.status;throw e}return r.status===204?null:r.json()};
+  return {
+    list:()=>call(""),
+    doc:id=>({set:body=>call("/"+encodeURIComponent(id),{method:"PUT",body:JSON.stringify(body)}),
+              delete:()=>call("/"+encodeURIComponent(id),{method:"DELETE"})})};
+}
+async function cloudLoad(name){
+  if(pending.size)return; // don't overwrite edits still being saved
+  try{const rows=await S.col.list();
+    S.gear.clear();S.weapons.clear();S.builds.clear();
+    for(const d of rows)absorb({id:d.id,...d.data});
+    S.ready=true;$("#sync").textContent="Synced · "+name;render();
+  }catch(e){$("#sync").textContent=e.status===403?"Not on the allowed list":"Sync stopped — reopen";S.ready=true;render()}
+}
+
 async function initStore(){
+  try{const dc=await initDiscord();
+    if(dc){const name=dc.user.global_name||dc.user.username;
+      S.mode="db";S.col=cloudCol(dc.token);await cloudLoad(name);
+      // pick up changes made on your other device when you come back to the app
+      document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")cloudLoad(name)});
+      return}
+  }catch(e){console.error(e);toast("Discord sign-in failed. Using this device only.")}
   let db=null,user=null,id=null;
   try{ if(window.claude&&claude.use){ [db,user]=await Promise.all([claude.use("db"),claude.use("user")]); id=user?await user.id():null } }catch(e){}
   if(db&&id){
@@ -1221,7 +1260,7 @@ function renderSets(){
 /* ---------- backup and restore (data is kept in this browser only) ---------- */
 function allData(){return {app:"d2-build-lab",version:1,saved:new Date().toISOString(),items:[...S.gear.values(),...S.weapons.values(),...S.builds.values(),S.watch,S.specs,S.exotics]}}
 function backupCard(){return `<div class="card" style="margin-top:6px"><div class="label">Your data</div>
-  <p class="small muted">Your gear, weapons and builds are saved in this browser on this device. Save a backup file to keep them safe or move them to another phone or computer.</p>
+  <p class="small muted">${S.col&&S.col.list?"Your gear, weapons and builds are saved to your Discord account and sync between your devices.":"Your gear, weapons and builds are saved in this browser on this device."} Save a backup file to keep them safe or move them to another phone or computer.</p>
   <div class="row"><button class="primary" id="bkSave">Save backup file</button><button id="bkCopy">Copy backup text</button>
   <label class="filebtn">Restore from file<input type="file" accept=".json,application/json" id="bkFile"></label></div>
   <details class="ditem"><summary><span class="in" style="font-size:14px">Restore from pasted text</span></summary><div class="ibody">
